@@ -154,9 +154,11 @@ struct ClassicMacOSTests {
         if let cgImage = renderer.cgImage {
             let rep = NSBitmapImageRep(cgImage: cgImage)
             if let png = rep.representation(using: .png, properties: [:]) {
-                let outURL = URL(fileURLWithPath: "/Users/kingsley/.gemini/antigravity/brain/c2023368-71fb-4601-86f9-345913d2e1dc/scratch/traffic_lights_preview.png")
-                try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let outURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("classic_macos_traffic_lights_preview.png")
                 try png.write(to: outURL)
+                #expect(FileManager.default.fileExists(atPath: outURL.path))
+                try? FileManager.default.removeItem(at: outURL)
             }
         }
     }
