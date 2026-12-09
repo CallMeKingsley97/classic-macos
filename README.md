@@ -30,14 +30,32 @@ A lightweight, native **Swift 6 + SwiftUI + AppKit** macOS utility that restores
 
 ## Installation & Build
 
-### Build & Package `.app` Bundle
+### Download Prebuilt DMG (Recommended)
+
+Download the latest `ClassicMacOS-vX.Y.Z.dmg` from [GitHub Releases](https://github.com/CallMeKingsley97/classic-macos/releases), open the `.dmg`, and drag **ClassicMacOS.app** into **Applications**.
+
+### Build from Source
 
 ```bash
 git clone https://github.com/CallMeKingsley97/classic-macos.git
 cd classic-macos
-bash scripts/build_app.sh
-cp -R dist/ClassicMacOS.app /Applications/
-open /Applications/ClassicMacOS.app
+bash scripts/build_dmg.sh 1.0.0
+open dist/ClassicMacOS-v1.0.0.dmg
+```
+
+To build a Universal Binary (`arm64` + `x86_64`):
+
+```bash
+UNIVERSAL=1 bash scripts/build_dmg.sh 1.0.0
+```
+
+### Automated Releases
+
+Pushing a semantic version tag matching `vX.Y.Z` (e.g. `v1.0.0`) automatically triggers the GitHub Actions workflow ([release.yml](.github/workflows/release.yml)) to run tests, build a Universal `.dmg` + `.sha256`, and publish a GitHub Release:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 ### Run Unit Tests
