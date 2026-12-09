@@ -36,7 +36,12 @@ struct ClassicMacOSTests {
             )
         }
 
-        let vm = LaunchpadViewModel(columns: 7, rows: 5, initialApps: sampleApps)
+        let vm = LaunchpadViewModel(
+            columns: 7,
+            rows: 5,
+            initialApps: sampleApps,
+            layoutStore: LaunchpadLayoutStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("test_layout_\(UUID().uuidString).json"))
+        )
         #expect(vm.pageSize == 35)
         #expect(vm.pageCount == 2)
         #expect(vm.currentPageApps.count == 35)
@@ -49,6 +54,45 @@ struct ClassicMacOSTests {
         #expect(vm.currentPage == 0)
         #expect(vm.filteredApps.count == 1)
         #expect(vm.filteredApps.first?.name == "Safari")
+    }
+
+    @Test("Launchpad folder creation, rename, dissolve, and system app uninstall guard")
+    @MainActor
+    func testFolderAndUninstallLogic() {
+        let tempLayout = FileManager.default.temporaryDirectory.appendingPathComponent("folder_test_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempLayout) }
+
+        let app1 = AppItem(name: "AppA", bundleIdentifier: "com.test.a", url: URL(fileURLWithPath: "/Applications/AppA.app"))
+        let app2 = AppItem(name: "AppB", bundleIdentifier: "com.test.b", url: URL(fileURLWithPath: "/Applications/AppB.app"))
+        let sysApp = AppItem(name: "Safari", bundleIdentifier: "com.apple.Safari", url: URL(fileURLWithPath: "/System/Applications/Safari.app"))
+
+        let vm = LaunchpadViewModel(
+            columns: 7,
+            rows: 5,
+            initialApps: [app1, app2, sysApp],
+            layoutStore: LaunchpadLayoutStore(fileURL: tempLayout)
+        )
+
+        #expect(vm.canUninstall(sysApp) == false)
+
+        let folder = vm.mergeApp(sourceAppID: app2.id, ontoTargetEntryID: "app:\(app1.id)", defaultFolderName: "工具")
+        #expect(folder != nil)
+        #expect(folder?.appIDs == [app1.id, app2.id])
+        #expect(vm.entries.count == 2)
+
+        vm.renameFolder(folderID: folder!.id, newName: "常用工具")
+        if case .folder(let renamed) = vm.entries.first {
+            #expect(renamed.name == "常用工具")
+        } else {
+            Issue.record("Expected first entry to be a folder")
+        }
+
+        vm.removeAppFromFolder(appID: app2.id, folderID: folder!.id)
+        #expect(vm.entries.count == 3)
+        #expect(vm.entries.allSatisfy {
+            if case .app = $0 { return true }
+            return false
+        })
     }
 
     @Test("AppSettings persistence with isolated UserDefaults")
