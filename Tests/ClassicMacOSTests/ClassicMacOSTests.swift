@@ -117,6 +117,85 @@ struct ClassicMacOSTests {
         #expect(reloaded.showButtonGlyphsAlways == true)
     }
 
+    @Test("Drag hit testing excludes the source and finds app and folder targets")
+    func testDragHitTesting() {
+        let source = "/Applications/First.app"
+        let frames: [String: CGRect] = [
+            "app:\(source)": CGRect(x: 20, y: 80, width: 114, height: 120),
+            "app:/Applications/Second.app": CGRect(x: 160, y: 80, width: 114, height: 120),
+            "folder:tools": CGRect(x: 300, y: 80, width: 114, height: 120)
+        ]
+        #expect(LaunchpadDropTarget.entryID(at: CGPoint(x: 70, y: 130), sourceAppID: source, frames: frames) == nil)
+        #expect(LaunchpadDropTarget.entryID(at: CGPoint(x: 210, y: 130), sourceAppID: source, frames: frames) == "app:/Applications/Second.app")
+        #expect(LaunchpadDropTarget.entryID(at: CGPoint(x: 350, y: 130), sourceAppID: source, frames: frames) == "folder:tools")
+        #expect(LaunchpadDropTarget.entryID(at: CGPoint(x: 145, y: 130), sourceAppID: source, frames: frames) == nil)
+    }
+
+    @Test("Successive drops create a folder, add a third app, and survive reopening", arguments: [false, true])
+    @MainActor
+    func testSuccessiveFolderDrops(sourceBeforeTarget: Bool) throws {
+        let layoutURL = FileManager.default.temporaryDirectory.appendingPathComponent("drag_folder_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: layoutURL) }
+        let apps = (1...4).map {
+            AppItem(name: "App \($0)", bundleIdentifier: "test.app\($0)", url: URL(fileURLWithPath: "/Applications/Test\($0).app"))
+        }
+        let store = LaunchpadLayoutStore(fileURL: layoutURL)
+        let vm = LaunchpadViewModel(columns: 2, rows: 1, initialApps: apps, layoutStore: store)
+        vm.goToPage(1)
+        let source = sourceBeforeTarget ? apps[0] : apps[3]
+        let target = sourceBeforeTarget ? apps[3] : apps[0]
+        let folder = try #require(vm.mergeApp(sourceAppID: source.id, ontoTargetEntryID: "app:\(target.id)"))
+        let updated = try #require(vm.mergeApp(sourceAppID: apps[1].id, ontoTargetEntryID: "folder:\(folder.id)"))
+        #expect(updated.appIDs == [target.id, source.id, apps[1].id])
+        #expect(vm.entries.count == 2)
+        #expect(vm.currentPage == 0)
+        #expect(vm.mergeApp(sourceAppID: apps[1].id, ontoTargetEntryID: "folder:\(folder.id)") == nil)
+
+        let reopened = LaunchpadViewModel(initialApps: apps, layoutStore: store)
+        reopened.openedFolderID = folder.id
+        #expect(reopened.openedFolder?.appIDs == updated.appIDs)
+        #expect(reopened.entries.count == 2)
+        #expect(reopened.currentPageApps.contains { $0.id == apps[2].id })
+
+        let previous = reopened.entries
+        reopened.searchText = "App"
+        #expect(reopened.mergeApp(sourceAppID: apps[2].id, ontoTargetEntryID: "folder:\(folder.id)") == nil)
+        #expect(reopened.entries == previous)
+    }
+
+    @Test("Extracting a folder app preserves all apps and persists without duplicates", arguments: [2, 3])
+    @MainActor
+    func testFolderExtraction(appCount: Int) throws {
+        let layoutURL = FileManager.default.temporaryDirectory.appendingPathComponent("extract_folder_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: layoutURL) }
+        let apps = (1...appCount).map {
+            AppItem(name: "App \($0)", bundleIdentifier: nil, url: URL(fileURLWithPath: "/Applications/Extract\($0).app"))
+        }
+        let folder = AppFolder(name: "工具", appIDs: apps.map(\.id))
+        let store = LaunchpadLayoutStore(fileURL: layoutURL)
+        store.save([.folder(folder)])
+        let vm = LaunchpadViewModel(initialApps: apps, layoutStore: store)
+        vm.openedFolderID = folder.id
+        let extracted = try #require(apps.last)
+        #expect(vm.removeAppFromFolder(appID: extracted.id, folderID: folder.id))
+        #expect(vm.entries.last == .app(extracted.id))
+        #expect(vm.entries.count == 2)
+        if appCount == 2 {
+            #expect(vm.openedFolderID == nil)
+            #expect(vm.entries.first == .app(apps[0].id))
+        } else {
+            #expect(vm.openedFolder?.appIDs == Array(apps.dropLast()).map(\.id))
+        }
+
+        let saved = vm.entries
+        #expect(!vm.removeAppFromFolder(appID: extracted.id, folderID: folder.id))
+        #expect(!vm.removeAppFromFolder(appID: "/Applications/Unknown.app", folderID: folder.id))
+        #expect(vm.entries == saved)
+        let reopened = LaunchpadViewModel(initialApps: apps, layoutStore: store)
+        #expect(reopened.entries == saved)
+        #expect(reopened.allApps.count == appCount)
+    }
+
     @Test("Performance benchmark: app scan, icon cache & UI snapshot render")
     @MainActor
     func testPerformanceAndUISnapshot() throws {

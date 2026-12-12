@@ -191,6 +191,7 @@ public final class LaunchpadViewModel {
             let folder = AppFolder(name: defaultFolderName, appIDs: [targetAppID, sourceAppID])
             entries[targetIndex] = .folder(folder)
             entries.remove(at: sourceIndex)
+            currentPage = min(currentPage, max(0, pageCount - 1))
             layoutStore.save(entries)
             return folder
 
@@ -200,6 +201,7 @@ public final class LaunchpadViewModel {
             }
             entries[targetIndex] = .folder(folder)
             entries.remove(at: sourceIndex)
+            currentPage = min(currentPage, max(0, pageCount - 1))
             layoutStore.save(entries)
             return folder
         }
@@ -221,14 +223,15 @@ public final class LaunchpadViewModel {
         }
     }
 
-    public func removeAppFromFolder(appID: String, folderID: String) {
+    @discardableResult
+    public func removeAppFromFolder(appID: String, folderID: String) -> Bool {
         guard let idx = entries.firstIndex(where: {
             if case .folder(let f) = $0 { return f.id == folderID }
             return false
         }) else {
-            return
+            return false
         }
-        guard case .folder(var folder) = entries[idx] else { return }
+        guard case .folder(var folder) = entries[idx], folder.appIDs.contains(appID) else { return false }
         folder.appIDs.removeAll { $0 == appID }
 
         if folder.appIDs.count >= 2 {
@@ -247,6 +250,7 @@ public final class LaunchpadViewModel {
             }
         }
         layoutStore.save(entries)
+        return true
     }
 
     // MARK: - Launch & Uninstall

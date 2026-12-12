@@ -4,7 +4,9 @@ import SwiftUI
 
 @main
 struct ClassicMacOSApp: App {
-    @State private var controller = ClassicMacOSController()
+    @NSApplicationDelegateAdaptor(ClassicMacOSAppDelegate.self) private var appDelegate
+
+    private var controller: ClassicMacOSController { appDelegate.controller }
 
     var body: some Scene {
         MenuBarExtra("Classic macOS", systemImage: "square.grid.3x3.fill") {

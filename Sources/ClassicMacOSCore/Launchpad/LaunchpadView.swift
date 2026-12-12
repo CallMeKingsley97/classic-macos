@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
+
+private struct LaunchpadEntryFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
 
 public struct VisualEffectBlurView: NSViewRepresentable {
     public let material: NSVisualEffectView.Material
@@ -206,6 +213,11 @@ public struct LaunchpadView: View {
     let onDismiss: () -> Void
 
     @FocusState private var isSearchFocused: Bool
+    @GestureState private var isDragging = false
+    @State private var draggedAppID: String?
+    @State private var dragSourceFolderID: String?
+    @State private var dragTranslation = CGSize.zero
+    @State private var entryFrames: [String: CGRect] = [:]
     @State private var dropTargetEntryID: String?
     @State private var editingFolderName: String = ""
 
@@ -250,6 +262,7 @@ public struct LaunchpadView: View {
                     appGrid
                         .blur(radius: viewModel.openedFolder != nil ? 10 : 0)
                         .opacity(viewModel.openedFolder != nil ? 0.35 : 1)
+                        .allowsHitTesting(viewModel.openedFolder == nil)
                 }
 
                 pageIndicator
@@ -262,7 +275,39 @@ public struct LaunchpadView: View {
                 folderOverlay(folder)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
             }
+
+            if let draggedAppID,
+               let app = viewModel.appsByID[draggedAppID],
+               let frame = entryFrames["app:\(draggedAppID)"] {
+                VStack(spacing: 9) {
+                    Image(nsImage: AppIconCache.shared.icon(for: app))
+                        .resizable()
+                        .frame(width: 80, height: 80)
+                        .frame(width: 90, height: 90)
+                    Text(app.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .frame(width: 114, height: 120)
+                .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+                .position(
+                    x: frame.midX + dragTranslation.width,
+                    y: frame.midY + dragTranslation.height
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
         }
+        .coordinateSpace(name: "launchpad")
+        .onPreferenceChange(LaunchpadEntryFrames.self) { entryFrames = $0 }
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging { clearDrag() }
+        }
+        .onChange(of: viewModel.currentPage) { _, _ in clearDrag() }
+        .onChange(of: viewModel.searchText) { _, _ in clearDrag() }
+        .onChange(of: viewModel.openedFolderID) { _, _ in clearDrag() }
+        .onDisappear { clearDrag() }
         .alert(
             "移到废纸篓",
             isPresented: Binding(
@@ -390,6 +435,14 @@ public struct LaunchpadView: View {
         return LazyVGrid(columns: gridColumns, spacing: 24) {
             ForEach(viewModel.currentPageEntries) { entry in
                 entryView(for: entry)
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear.preference(
+                                key: LaunchpadEntryFrames.self,
+                                value: [entry.id: geometry.frame(in: .named("launchpad"))]
+                            )
+                        }
+                    }
             }
         }
         .frame(maxWidth: 1200, maxHeight: .infinity, alignment: .top)
@@ -424,16 +477,8 @@ public struct LaunchpadView: View {
                     },
                     extraContextMenu: nil
                 )
-                .draggable(app.id)
-                .dropDestination(for: String.self) { items, _ in
-                    guard let draggedAppID = items.first, draggedAppID != app.id else { return false }
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        _ = viewModel.mergeApp(sourceAppID: draggedAppID, ontoTargetEntryID: entry.id)
-                    }
-                    return true
-                } isTargeted: { targeted in
-                    dropTargetEntryID = targeted ? entry.id : (dropTargetEntryID == entry.id ? nil : dropTargetEntryID)
-                }
+                .opacity(draggedAppID == app.id ? 0.25 : 1)
+                .highPriorityGesture(appDragGesture(for: app.id))
             }
 
         case .folder(let folder):
@@ -449,16 +494,46 @@ public struct LaunchpadView: View {
                     }
                 }
             )
-            .dropDestination(for: String.self) { items, _ in
-                guard let draggedAppID = items.first else { return false }
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    _ = viewModel.mergeApp(sourceAppID: draggedAppID, ontoTargetEntryID: entry.id)
-                }
-                return true
-            } isTargeted: { targeted in
-                dropTargetEntryID = targeted ? entry.id : (dropTargetEntryID == entry.id ? nil : dropTargetEntryID)
-            }
         }
+    }
+
+    private func appDragGesture(for appID: String, inFolder folderID: String? = nil) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("launchpad"))
+            .updating($isDragging) { _, dragging, _ in dragging = true }
+            .onChanged { value in
+                guard !viewModel.isSearching, viewModel.openedFolderID == folderID else { return }
+                draggedAppID = appID
+                dragSourceFolderID = folderID
+                dragTranslation = value.translation
+                if folderID == nil {
+                    dropTargetEntryID = LaunchpadDropTarget.entryID(
+                        at: value.location, sourceAppID: appID, frames: entryFrames
+                    )
+                }
+            }
+            .onEnded { value in
+                defer { clearDrag() }
+                // Folder contents can't be reordered. A recognized drag of one always extracts it,
+                // regardless of where the pointer is released or when SwiftUI resets GestureState.
+                guard !viewModel.isSearching else { return }
+                if let folderID {
+                    if viewModel.removeAppFromFolder(appID: appID, folderID: folderID) {
+                        viewModel.openedFolderID = nil
+                    }
+                } else if viewModel.openedFolderID == nil,
+                          let targetID = LaunchpadDropTarget.entryID(
+                        at: value.location, sourceAppID: appID, frames: entryFrames
+                      ) {
+                    _ = viewModel.mergeApp(sourceAppID: appID, ontoTargetEntryID: targetID)
+                }
+            }
+    }
+
+    private func clearDrag() {
+        draggedAppID = nil
+        dragSourceFolderID = nil
+        dragTranslation = .zero
+        dropTargetEntryID = nil
     }
 
     private func folderOverlay(_ folder: AppFolder) -> some View {
@@ -482,37 +557,7 @@ public struct LaunchpadView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 20) {
                     ForEach(folderApps) { app in
-                        LaunchpadAppCell(
-                            app: app,
-                            icon: AppIconCache.shared.icon(for: app),
-                            isEditing: viewModel.isEditing,
-                            canUninstall: viewModel.canUninstall(app),
-                            isDropTargeted: false,
-                            onLaunch: {
-                                viewModel.launch(app, onDismiss: onDismiss)
-                            },
-                            onEnterEditMode: {
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    viewModel.isEditing.toggle()
-                                }
-                            },
-                            onRequestUninstall: {
-                                viewModel.requestUninstall(app)
-                            },
-                            onRevealInFinder: {
-                                viewModel.revealInFinder(app)
-                                onDismiss()
-                            },
-                            extraContextMenu: {
-                                AnyView(
-                                    Button("移出文件夹") {
-                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                            viewModel.removeAppFromFolder(appID: app.id, folderID: folder.id)
-                                        }
-                                    }
-                                )
-                            }
-                        )
+                        folderAppCell(app, in: folder)
                     }
                 }
                 .padding(.horizontal, 28)
@@ -528,7 +573,60 @@ public struct LaunchpadView: View {
                     )
             )
             .shadow(color: .black.opacity(0.45), radius: 32, y: 12)
+            .overlay(alignment: .bottom) {
+                if dragSourceFolderID == folder.id {
+                    Text("松手即可移出文件夹")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.bottom, 10)
+                        .allowsHitTesting(false)
+                }
+            }
         }
+    }
+
+    private func folderAppCell(_ app: AppItem, in folder: AppFolder) -> some View {
+        LaunchpadAppCell(
+            app: app,
+            icon: AppIconCache.shared.icon(for: app),
+            isEditing: viewModel.isEditing,
+            canUninstall: viewModel.canUninstall(app),
+            isDropTargeted: false,
+            onLaunch: {
+                viewModel.launch(app, onDismiss: onDismiss)
+            },
+            onEnterEditMode: {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    viewModel.isEditing.toggle()
+                }
+            },
+            onRequestUninstall: {
+                viewModel.requestUninstall(app)
+            },
+            onRevealInFinder: {
+                viewModel.revealInFinder(app)
+                onDismiss()
+            },
+            extraContextMenu: {
+                AnyView(
+                    Button("移出文件夹") {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            _ = viewModel.removeAppFromFolder(appID: app.id, folderID: folder.id)
+                        }
+                    }
+                )
+            }
+        )
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(
+                    key: LaunchpadEntryFrames.self,
+                    value: ["app:\(app.id)": geometry.frame(in: .named("launchpad"))]
+                )
+            }
+        }
+        .opacity(draggedAppID == app.id ? 0.25 : 1)
+        .highPriorityGesture(appDragGesture(for: app.id, inFolder: folder.id))
     }
 
     private var emptyStateView: some View {

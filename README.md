@@ -16,7 +16,8 @@ A lightweight, native **Swift 6 + SwiftUI + AppKit** macOS utility that restores
 - **Native action proxying**: clicking any classic button invokes `AXUIElementPerformAction(kAXPressAction)` directly on the underlying native window button.
 
 ### 3. Menu Bar Utility & Preferences
-- Runs quietly in the menu bar (`LSUIElement = true`) with near-zero idle overhead (`0.0%` CPU, `~18–39 MB` RAM).
+- Appears in the Dock while running, with a custom multi-resolution app icon. Opening the app or clicking its Dock icon shows Classic Launchpad.
+- Keeps the menu bar controls available after dismissing Launchpad.
 - Configurable Launchpad grid dimensions, always-show-glyphs toggle, live preview, and one-click Accessibility permission shortcut.
 
 ---
@@ -42,6 +43,8 @@ cd classic-macos
 bash scripts/build_dmg.sh 1.0.0
 open dist/ClassicMacOS-v1.0.0.dmg
 ```
+
+The app icon is included in `Resources/AppIcon.icns`. To regenerate all icon sizes from the editable AppKit vector artwork, run `bash scripts/build_icon.sh`.
 
 To build a Universal Binary (`arm64` + `x86_64`):
 
